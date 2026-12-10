@@ -511,6 +511,9 @@ fn build_asm() -> Result<(), Box<dyn Error + Send + Sync>> {
         };
         if let Some(set) = set {
             let mut b = nasm();
+            if env::var("CARGO_FEATURE_5FISH").is_ok() {
+                b.define("B_FLAGS", "96");
+            }
             b.include("asm");
             b.file("asm/dec.asm");
             b.file("asm/pb.asm");

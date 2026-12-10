@@ -18,6 +18,7 @@ vvenc = []
 x265 = []
 x264 = []
 svt-essential = []
+5fish = []
 
 [build-dependencies]
 nasm-rs = { version = "0.3.2", features = ["parallel"] }

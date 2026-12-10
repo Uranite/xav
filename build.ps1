@@ -820,6 +820,7 @@ function build_svtav1 {
     $script:logfile = "${TMP}/build_svtav1_${env:XAV_PID}.log"
     $pgo_dir = "${BUILD_DIR}/SVT-AV1/pgo"
     $null > "${logfile}"
+    $is_5fish = ${env:svt_fork_name} -eq '5fish'
 
     $pgo_params = -split @'
         --preset 1 --tune 0 --keyint 0 --scd 0 --scm 0 --tile-rows 0 --tile-columns 0 --rc 0
@@ -847,6 +848,32 @@ function build_svtav1 {
     sed -i 's|0, // thread active when created|STACK_SIZE_PARAM_IS_A_RESERVATION, // thread active when created|' Source/Lib/Codec/svt_threads.c
     sed -i 's|const size_t min_stack_size = 1024 \* 1024;|const size_t min_stack_size = 8 * 1024 * 1024;|' Source/Lib/Codec/svt_threads.c
 
+    if ($is_5fish) {
+        # own cpuinfo in third_party; no mainline rtcd/isa/sb surgery
+        if (!(has svt5fish_cpuinfo third_party/cpuinfo/src/api.c)) {
+            sh -c 'find third_party/cpuinfo -type f \( -name "*.c" -o -name "*.h" \) -exec sed -i "s/cpuinfo_/svt5fish_cpuinfo_/g" {} +'
+            sed -i 's/cpuinfo_/svt5fish_cpuinfo_/g' Source/Lib/Codec/common_dsp_rtcd.c Source/Lib/Globals/enc_handle.c
+        }
+        sed -i 's/1 MiB/8 MiB/g' Source/Lib/Codec/svt_threads.c
+        sed -i 's/void NOINLINE svt_aom_enc_make_inter_predictor(/void svt_aom_enc_make_inter_predictor(/' Source/Lib/Codec/enc_inter_prediction.c
+        sed -i 's|^        return_error = svt_av1_set_default_params(config_ptr);$|        return_error = config_ptr ? svt_av1_set_default_params(config_ptr) : EB_ErrorNone;|' Source/Lib/Globals/enc_handle.c
+        sed -i 's|^            if (svt_aom_copy_metadata_buffer(dst, src->metadata) != EB_ErrorNone)$|            if (1)|' Source/Lib/Globals/enc_handle.c
+        sed -i 's|^    if(validate_on_the_fly_settings(|    if(0 \&\& validate_on_the_fly_settings(|' Source/Lib/Globals/enc_handle.c
+        sed -i '/^    EbErrorType return_error = svt_av1_verify_settings($/,+1c\
+    EbErrorType return_error = EB_ErrorNone;' Source/Lib/Globals/enc_handle.c
+        if (!((has 'config_ptr ? svt_av1_set_default_params(config_ptr) : EB_ErrorNone' Source/Lib/Globals/enc_handle.c) -and
+                (has 'if(0 && validate_on_the_fly_settings(' Source/Lib/Globals/enc_handle.c) -and
+                (has_re '^            if \(1\)$' Source/Lib/Globals/enc_handle.c) -and
+                (has '8 * 1024 * 1024, // default stack size' Source/Lib/Codec/svt_threads.c) -and
+                (has 'STACK_SIZE_PARAM_IS_A_RESERVATION, // thread active when created' Source/Lib/Codec/svt_threads.c) -and
+                (has 'const size_t min_stack_size = 8 * 1024 * 1024;' Source/Lib/Codec/svt_threads.c) -and
+                !(has 'void NOINLINE svt_aom_enc_make_inter_predictor(' Source/Lib/Codec/enc_inter_prediction.c) -and
+                !(has_re '^    EbErrorType return_error = svt_av1_verify_settings\($' Source/Lib/Globals/enc_handle.c) -and
+                (has svt5fish_cpuinfo third_party/cpuinfo/src/api.c))) {
+            loginf r "SVT-AV1 5fish anchors moved"
+            exit 1
+        }
+    } else {
     sed -i '/^    svt_aom_setup_common_rtcd_internal(scs->static_config.use_cpu_flags);$/,/^    svt_aom_build_blk_geom(scs->svt_aom_geom_idx, scs->blk_geom_mds);$/c\
     return_error = svt_shared_setup(scs);\
     if (return_error != EB_ErrorNone)\
@@ -966,6 +993,7 @@ EbErrorType svt_aom_recon_coef_creator(EbPtr* object_dbl_ptr, EbPtr object_init_
     sed -i 's|^    if (validate_on_the_fly_settings(p_buffer,scs, enc_handle_ptr->scs_instance->config_mutex)) {$|    if (0) {|' Source/Lib/Globals/enc_handle.c
     sed -i 's|^    EbErrorType return_error = svt_av1_verify_settings(scs);$|    EbErrorType return_error = EB_ErrorNone;|' Source/Lib/Globals/enc_handle.c
     sed -i 's|^            if (svt_aom_copy_metadata_buffer(dst, src->metadata) != EB_ErrorNone)$|            if (1)|' Source/Lib/Globals/enc_handle.c
+    }
 
     $null = New-Item -ItemType Directory -Force "${pgo_dir}"
     loginf b "Downloading PGO training video"
@@ -979,8 +1007,9 @@ EbErrorType svt_aom_recon_coef_creator(EbPtr* object_dbl_ptr, EbPtr object_init_
     # ModeDecisionContext is alignof 32 from plain calloc 16B; ucrt has no aligned block free() takes
     # assumed alignment is capped instead; llvm-profdata by name; path has a space, sh -c merges
     # nasm.exe by its full name; svt's script tests -x dir/nasm (true in msys for nasm.exe) & hands cmake that path, no such file
-    $svt_args = "asm=nasm.exe", "static", "enable-lto", "${HAS_512}", "native", "jobs=${env:NUMBER_OF_PROCESSORS}", "release", "verbose", "log-quiet", "enable-pgo", "pgo-dir=${pgo_dir}"
-    $svt_cmake = "-DCMAKE_C_FLAGS=${env:CFLAGS} -fmax-type-align=16", "-DLLVM_PROFDATA=llvm-profdata"
+    $quiet = if ($is_5fish) { 'SVT_LOG_QUIET' } else { 'CONFIG_LOG_QUIET' }
+    $svt_args = "asm=nasm.exe", "static", "enable-lto", "${HAS_512}", "native", "jobs=${env:NUMBER_OF_PROCESSORS}", "release", "verbose", "enable-pgo", "pgo-dir=${pgo_dir}"
+    $svt_cmake = "-DCMAKE_C_FLAGS=${env:CFLAGS} -fmax-type-align=16 -D${quiet}=1", "-DLLVM_PROFDATA=llvm-profdata"
     # instrumented build goes to pgo; Bin/Release holds the final lib
     loginf b "SVT-AV1 PGO generate"
     sh ./build.sh @svt_args pgo-compile-gen -- @svt_cmake "-DCMAKE_OUTPUT_DIRECTORY=${pgo_dir}" >> "${logfile}" 2>&1
@@ -1603,11 +1632,12 @@ $ENCODER_FEATS = @('avm', 'vvenc', 'x265', 'x264')
 $ENC_ON = @{}
 foreach ($i in $ENCODER_FEATS) { $ENC_ON[$i] = 0 }
 
-$SVT_FORK_NAMES = @('hdr', 'essential', 'mainline')
+$SVT_FORK_NAMES = @('hdr', 'essential', 'mainline', '5fish')
 $SVT_FORK_URLS = @(
     'https://github.com/juliobbv-p/svt-av1-hdr'
     'https://github.com/nekotrix/SVT-AV1-Essential'
     'https://github.com/AOMediaCodec/SVT-AV1'
+    'https://github.com/5fish/SVT-AV1'
 )
 
 function check_cpu {
@@ -1702,7 +1732,7 @@ function main {
         while ($true) {
             Write-Host -NoNewline "${C}Fork: ${N}"
             $fork_choice = Read-Host
-            if ($fork_choice -match '^[1-3]$') {
+            if ($fork_choice -match '^[1-4]$') {
                 $fork_idx = [int]$fork_choice - 1
                 break
             }
@@ -1710,6 +1740,7 @@ function main {
     }
     $env:svt_fork_name = $SVT_FORK_NAMES[$fork_idx]
     if (${env:svt_fork_name} -eq 'essential') { $cargo_features += '--features', 'svt-essential' }
+    if (${env:svt_fork_name} -eq '5fish') { $cargo_features += '--features', '5fish' }
     $script:svt_fork_url = $SVT_FORK_URLS[$fork_idx]
     loginf g "SVT-AV1 fork: ${env:svt_fork_name}"
 
