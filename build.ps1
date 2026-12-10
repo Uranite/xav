@@ -841,6 +841,7 @@ function build_svtav1 {
     sed -i '/FORTIFY_SOURCE/s/^/#/' CMakeLists.txt
     sed -i '/gdwarf/s/^/#/' CMakeLists.txt
     sed -i '/gnull/s/^/#/' CMakeLists.txt
+    sed -i 's|^\([[:space:]]*\)find_program(LLVM_PROFDATA llvm-profdata)$|&\n\1set(LLVM_PROFDATA llvm-profdata)|' CMakeLists.txt
     sed -i 's|"${LLVM_PROFDATA} merge --sparse=true \*.profraw -o default.profdata"|"cd ${SVT_AV1_PGO_DIR} \&\& ${LLVM_PROFDATA} merge --sparse=true *.profraw -o default.profdata"|' CMakeLists.txt
 
     # 8 MB thread stacks (default 1 MiB overflows with PGO)
@@ -1009,7 +1010,7 @@ EbErrorType svt_aom_recon_coef_creator(EbPtr* object_dbl_ptr, EbPtr object_init_
     # nasm.exe by its full name; svt's script tests -x dir/nasm (true in msys for nasm.exe) & hands cmake that path, no such file
     $quiet = if ($is_5fish) { 'SVT_LOG_QUIET' } else { 'CONFIG_LOG_QUIET' }
     $svt_args = "asm=nasm.exe", "static", "enable-lto", "${HAS_512}", "native", "jobs=${env:NUMBER_OF_PROCESSORS}", "release", "verbose", "enable-pgo", "pgo-dir=${pgo_dir}"
-    $svt_cmake = "-DCMAKE_C_FLAGS=${env:CFLAGS} -fmax-type-align=16 -D${quiet}=1", "-DLLVM_PROFDATA=llvm-profdata"
+    $svt_cmake = @("-DCMAKE_C_FLAGS=${env:CFLAGS} -fmax-type-align=16 -D${quiet}=1")
     # instrumented build goes to pgo; Bin/Release holds the final lib
     loginf b "SVT-AV1 PGO generate"
     sh ./build.sh @svt_args pgo-compile-gen -- @svt_cmake "-DCMAKE_OUTPUT_DIRECTORY=${pgo_dir}" >> "${logfile}" 2>&1
