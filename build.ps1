@@ -1633,8 +1633,9 @@ $ENCODER_FEATS = @('avm', 'vvenc', 'x265', 'x264')
 $ENC_ON = @{}
 foreach ($i in $ENCODER_FEATS) { $ENC_ON[$i] = 0 }
 
-$SVT_FORK_NAMES = @('hdr', 'essential', 'mainline', '5fish')
+$SVT_FORK_NAMES = @('tritium', 'hdr', 'essential', 'mainline', '5fish')
 $SVT_FORK_URLS = @(
+    'https://github.com/Uranite/svt-av1-tritium'
     'https://github.com/juliobbv-p/svt-av1-hdr'
     'https://github.com/nekotrix/SVT-AV1-Essential'
     'https://github.com/AOMediaCodec/SVT-AV1'
@@ -1733,7 +1734,7 @@ function main {
         while ($true) {
             Write-Host -NoNewline "${C}Fork: ${N}"
             $fork_choice = Read-Host
-            if ($fork_choice -match '^[1-4]$') {
+            if ($fork_choice -match '^[1-5]$') {
                 $fork_idx = [int]$fork_choice - 1
                 break
             }
